@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, ScrollView } from 'react-native';
 import { Host, Button as UIButton, Icon, Row, Text as NativeText } from '@expo/ui';
 import {
   buttonStyle,
@@ -30,8 +30,7 @@ import { useAuthOtpSendMutation, useAuthOtpVerifyMutation } from '@libs/query-cl
 import { useModalHeaderOptions } from '../../hooks/useModalHeaderOptions';
 import { useAuth } from '../../providers/AuthProvider';
 import { useLocaleContext } from '../../providers/LocaleProvider';
-import { useHeaderHeight } from 'expo-router/react-navigation';
-import { isAndroid, isIpad } from '../../platform/detection';
+import { isAndroid, isIOS, isIpad } from '../../platform/detection';
 
 const OTP_LENGTH = 6;
 
@@ -51,7 +50,6 @@ const AuthScreen = () => {
   const modalHeaderOptions = useModalHeaderOptions({
     forceCross: true,
   });
-  const navigationHeaderHeight = useHeaderHeight();
   const [showOtp, setShowOtp] = useState(false);
   const [otp, setOtp] = useState('');
   const bottomInset = isIpad || isAndroid ? insets.bottom : 0;
@@ -153,17 +151,19 @@ const AuthScreen = () => {
           </View>
         </View>
       )}
-      <View
-        style={[
-          tw`flex-1 justify-start items-center`,
-          {
-            gap: theme.spaces.md,
-            paddingTop: navigationHeaderHeight + theme.spaces.vertical,
-            paddingLeft: insets.left + theme.spaces.horizontal,
-            paddingRight: insets.right + theme.spaces.horizontal,
-            paddingBottom: bottomInset + theme.spaces.vertical,
-          },
-        ]}
+      <ScrollView
+        automaticallyAdjustKeyboardInsets={isIOS}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+        contentContainerStyle={{
+          alignItems: 'center',
+          gap: theme.spaces.md,
+          paddingTop: theme.spaces.vertical,
+          paddingLeft: insets.left + theme.spaces.horizontal,
+          paddingRight: insets.right + theme.spaces.horizontal,
+          paddingBottom: bottomInset + theme.spaces.vertical,
+        }}
       >
         {!showOtp ? (
           <View style={[tw`w-full`, { gap: theme.spaces.md }]}>
@@ -172,6 +172,8 @@ const AuthScreen = () => {
               control={form.control}
               render={({ field: { onChange, onBlur, value } }) => (
                 <Input
+                  returnKeyType="go"
+                  onSubmitEditing={() => void form.handleSubmit(handleSendOtp)()}
                   nativeID="email"
                   placeholder={t('messages.email')}
                   autoComplete="email"
@@ -323,7 +325,7 @@ const AuthScreen = () => {
             </View>
           </>
         )}
-      </View>
+      </ScrollView>
     </>
   );
 };

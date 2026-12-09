@@ -1,10 +1,10 @@
 import { useCallback } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useWindowDimensions, type ImageRequireSource } from 'react-native';
+import type { ImageRequireSource } from 'react-native';
 import { Image } from 'expo-image';
 import { useTranslations } from 'use-intl';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LegendList } from '@legendapp/list/react-native';
 import { useTheme } from '../../providers/ThemeProvider';
 import { useModalHeaderOptions } from '../../hooks/useModalHeaderOptions';
@@ -48,7 +48,7 @@ export const ReportSheetGrid = <T extends string>({
   const t = useTranslations();
   const insets = useSafeAreaInsets();
   const { theme } = useTheme();
-  const { width: SCREEN_WIDTH } = useWindowDimensions();
+  const { width: SCREEN_WIDTH } = useSafeAreaFrame();
   const modalHeaderOptions = useModalHeaderOptions();
   const navigationHeaderHeight = useHeaderHeight();
 

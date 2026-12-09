@@ -46,6 +46,23 @@
         "command": "bun scripts/render-report-icons.ts",
         "cwd": "apps/mobile"
       }
+    },
+    "test": {
+      "inputs": [
+        "default",
+        "^production",
+        "{projectRoot}/src/test-setup.ts",
+        {
+          "externalDependencies": [
+            "jest",
+            "jest-expo",
+            "@react-native/jest-preset",
+            "react-native",
+            "@nx/expo",
+            "babel-jest"
+          ]
+        }
+      ]
     }
   }
 }

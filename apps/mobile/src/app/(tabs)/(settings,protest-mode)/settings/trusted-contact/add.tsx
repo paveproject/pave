@@ -25,7 +25,7 @@ import { Skeleton } from '../../../../../components/ui/Skeleton';
 import Empty from '../../../../../components/ui/empty';
 import { Icons as NativeIcons } from '../../../../../constants/icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { isIpad } from '../../../../../platform/detection';
+import { isIOS, isIpad } from '../../../../../platform/detection';
 import { useAuth } from '../../../../../providers/AuthProvider';
 
 type Mode = 'share' | 'scan';
@@ -140,6 +140,8 @@ const AddTrustedContactScreen = () => {
     <>
       <Stack.Screen options={modalHeaderOptions} />
       <ScrollView
+        automaticallyAdjustKeyboardInsets={isIOS}
+        keyboardShouldPersistTaps="handled"
         bounces={false}
         contentContainerStyle={{
           paddingTop: theme.spaces.vertical,
@@ -302,6 +304,10 @@ const AddTrustedContactScreen = () => {
             <Input
               value={manualCode}
               onChangeText={setManualCode}
+              returnKeyType="go"
+              onSubmitEditing={() => {
+                if (!redeemInvite.isPending) handleRedeem(manualCode);
+              }}
               placeholder={t('messages.value_character_code', { count: 8 })}
               autoCapitalize="characters"
               autoCorrect={false}
