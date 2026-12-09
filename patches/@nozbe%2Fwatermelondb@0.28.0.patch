@@ -1,3 +1,6 @@
+diff --git a/node_modules/@nozbe/watermelondb/.bun-tag-ecbae28033df123e b/.bun-tag-ecbae28033df123e
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/native/android/build.gradle b/native/android/build.gradle
 index a45cfe0b6735e699ebc19cb0a3b255260011ffdf..6387cacee6aad85cbc298cb1e9965032f8a6d557 100644
 --- a/native/android/build.gradle
@@ -18,18 +21,22 @@ index a45cfe0b6735e699ebc19cb0a3b255260011ffdf..6387cacee6aad85cbc298cb1e9965032
          minSdkVersion getExtOrIntegerDefault('minSdkVersion')
          targetSdkVersion getExtOrIntegerDefault('targetSdkVersion')
 diff --git a/native/android-jsi/src/main/cpp/CMakeLists.txt b/native/android-jsi/src/main/cpp/CMakeLists.txt
-index 79d961e8a1b3a292d93cd5bfc4dff303d7151cd6..8656692babd7bb3b6648132c3ce05304983d0a60 100755
+index 79d961e8a1b3a292d93cd5bfc4dff303d7151cd6..048bce858532066117b62d3f087c0af6f68f0326 100755
 --- a/native/android-jsi/src/main/cpp/CMakeLists.txt
 +++ b/native/android-jsi/src/main/cpp/CMakeLists.txt
-@@ -14,6 +14,7 @@ set(WMELON_JSI_BUMP 4)
+@@ -14,6 +14,11 @@ set(WMELON_JSI_BUMP 4)
  
  get_filename_component(_nativeTesterPath "../../../../../node_modules/@nozbe/sqlite/" REALPATH)
  get_filename_component(_nozbePath "../../../../../../../../../native/node_modules/react-native/ReactCommon/jsi/jsi/" REALPATH)
 +get_filename_component(_bunIsolatedPath "../../../../../../../../../../react-native/ReactCommon/jsi/jsi/" REALPATH)
++# The app's own react-native in Bun's store (node_modules/.bun/react-native@<version>+<hash>/),
++# when no workspace-root package depends on it, so node_modules/react-native doesn't exist.
++file(GLOB _bunStoreReactNative LIST_DIRECTORIES true
++        "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../../../../react-native@*/node_modules")
  
  if(EXISTS "${_nativeTesterPath}")
          # these paths work for WatermelonDB native tester
-@@ -23,6 +24,15 @@ elseif(EXISTS "${_nozbePath}")
+@@ -23,6 +28,22 @@ elseif(EXISTS "${_nozbePath}")
          # these paths work for Nozbe
          set(NODE_MODULES_PATH_WM ../../../../../../../)
          set(NODE_MODULES_PATH_RN ../../../../../../../../../native/node_modules/)
@@ -42,6 +49,13 @@ index 79d961e8a1b3a292d93cd5bfc4dff303d7151cd6..8656692babd7bb3b6648132c3ce05304
 +        # further up (node_modules/.bun/<name>@<version>+<hash>/node_modules/...).
 +        set(NODE_MODULES_PATH_WM ../../../../../../../)
 +        set(NODE_MODULES_PATH_RN ../../../../../../../../../../)
++elseif(_bunStoreReactNative)
++        list(LENGTH _bunStoreReactNative _bunStoreReactNativeCount)
++        if(NOT _bunStoreReactNativeCount EQUAL 1)
++                message(FATAL_ERROR "Expected one react-native in Bun's store, found: ${_bunStoreReactNative}")
++        endif()
++        set(NODE_MODULES_PATH_WM ../../../../../../../)
++        set(NODE_MODULES_PATH_RN ${_bunStoreReactNative}/)
  else()
          # these paths should work for a standard RN project
          set(NODE_MODULES_PATH_WM ../../../../../../../)
