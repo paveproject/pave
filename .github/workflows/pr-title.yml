@@ -1,29 +1,26 @@
 name: PR Title Check
 
+# The squash commit takes the pull request's title, and Release Please reads the version bump from
+# its type (see CONTRIBUTING.md). The scope is free: releases are split by path, not by scope.
+#
+# `pull_request`, not `pull_request_target`: the title is in the event payload, so the check needs
+# no secrets or write access, and GitHub blocks `pull_request_target` on public repositories.
+
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: read
 
 jobs:
   check-title:
     name: 📝 Check PR Title
+    if: ${{ !startsWith(github.head_ref, 'release-please--branches') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Skip for Release Please PRs
-        if: ${{ startsWith(github.head_ref, 'release-please--branches') }}
-        run: echo "Skipping PR title check for Release Please PRs."
-
-      - name: Verify Conventional Commits
-        if: ${{ !startsWith(github.head_ref, 'release-please--branches') }}
-        uses: amannn/action-semantic-pull-request@v6
+      - uses: amannn/action-semantic-pull-request@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          scopes: |
-            api
-            mobile
-            notify
-            deps
-            repo
-            auth
           requireScope: false

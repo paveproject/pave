@@ -1,20 +1,28 @@
 name: Build and Submit Android (EAS Cloud)
 
+# Only through Mobile Router, which queues releases and records the binary.
 on:
-  workflow_dispatch:
   workflow_call:
-    inputs:
-      skip_fingerprint_save:
-        description: 'Set by Mobile Router, which already saves fingerprints itself after all builds finish'
-        type: boolean
-        required: false
-        default: false
+    outputs:
+      runtime_version:
+        description: 'Runtime version the submitted binary embeds'
+        value: ${{ jobs.build-android.outputs.runtime_version }}
 
 jobs:
   build-android:
     name: 🤖 Build & Submit Android (EAS Cloud)
     runs-on: ubuntu-latest
+    outputs:
+      runtime_version: ${{ steps.runtime.outputs.value }}
     steps:
+      - name: 🔁 Refuse a re-run
+        run: |
+          # Its plan can be stale: a newer release may have shipped since.
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then
+            echo "::error::Don't re-run a release: run Mobile Router again on $GITHUB_REF_NAME, so it plans again."
+            exit 1
+          fi
+
       - name: ⬇️ Checkout Code
         uses: actions/checkout@v7
 
@@ -62,56 +70,78 @@ jobs:
           SENTRY_DISABLE_AUTO_UPLOAD=false
           EOF
 
-      - name: ☁️ EAS Build (via Nx, EAS Cloud)
+      - name: ☁️ EAS Build (EAS Cloud)
         timeout-minutes: 300
-        run: bunx nx build mobile --platform android --profile production --non-interactive
-
-      - name: ✅ Verify Build Actually Finished
         working-directory: apps/mobile
+        shell: bash
         run: |
-          # eas-cli resolves app.config.ts locally to read the project id, and
-          # explicitly sets EXPO_NO_DOTENV=1 when it does so (it expects env
-          # vars for that to come from EAS's own "environment" system on the
-          # build server, not a local .env file) - see
-          # node_modules/eas-cli/build/project/expoConfig.js. Since our
-          # app.config.ts plugins read process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID
-          # directly, and .env here is only ever a file (never exported), that
-          # resolution fails with a missing-plugin-property error, and
-          # eas-cli prints that failure - not JSON - to stdout, which is
-          # what was actually breaking the jq parse below. Export .env's vars
-          # into the real environment so eas-cli's local config resolution
-          # has them, same as the EAS Cloud build server does for the actual
-          # build.
+          # eas-cli resolves app.config.ts with EXPO_NO_DOTENV=1: export .env itself.
           set -a
           source .env
           set +a
-          STATUS=$(bunx eas build:list --platform android --build-profile production --limit 1 --non-interactive --json | jq -r '.[0].status')
-          echo "Latest Android build status: $STATUS"
+          # This build's own record, not the latest one on EAS: another build may run meanwhile.
+          BUILD=$(bunx eas build --platform android --profile production --non-interactive --json | jq -e '.[0]')
+          ID=$(jq -r '.id' <<< "$BUILD")
+          STATUS=$(jq -r '.status' <<< "$BUILD")
+          echo "Android build $ID: $STATUS"
           if [ "$STATUS" != "FINISHED" ]; then
-            echo "::error::Android build did not finish (status: $STATUS) — failing this job so the self-hosted fallback can take over."
+            echo "::error::Android build $ID did not finish (status: $STATUS): the local build fallback takes over."
             exit 1
           fi
+          curl -fsSL -o build.aab "$(jq -er '.artifacts.buildUrl' <<< "$BUILD")"
 
-      - name: 🚀 EAS Submit (via Nx)
-        run: bunx nx submit mobile --platform android --profile production --latest --non-interactive --no-wait
+      - name: 🔎 Read the binary's runtime version
+        id: runtime
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          # The runtime the binary embeds, which OTA updates must match to reach it.
+          ENTRIES=$(unzip -Z1 build.aab | grep -E '^base/assets/fingerprint$' || true)
+          if [ "$(grep -c . <<< "$ENTRIES")" != "1" ]; then
+            echo "::error::Expected one embedded fingerprint in build.aab, found: ${ENTRIES:-none}"
+            exit 1
+          fi
+          RUNTIME=$(unzip -p build.aab "$ENTRIES" | tr -d '[:space:]')
+          if ! [[ $RUNTIME =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid embedded runtime version '$RUNTIME' in build.aab."
+            exit 1
+          fi
+          echo "Binary runtime version: $RUNTIME"
+          echo "value=$RUNTIME" >> "$GITHUB_OUTPUT"
+
+      # Straight to Google Play: EAS Submit can sit in its queue for hours.
+      - name: 📦 Read the package name
+        id: package
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          PACKAGE=$(bunx expo config --json --type public | jq -er '.android.package')
+          echo "value=$PACKAGE" >> "$GITHUB_OUTPUT"
+
+      - name: 🔑 Write the Google Play key
+        shell: bash
+        env:
+          KEY_B64: ${{ secrets.INFISICAL_GOOGLE_PLAY_PUBLISHER_B64 }}
+        run: |
+          if [ -z "$KEY_B64" ]; then
+            echo "::error::The Google Play publisher key secret isn't set."
+            exit 1
+          fi
+          base64 -d <<< "$KEY_B64" > "$RUNNER_TEMP/google-play.json"
+          jq -e '.client_email' "$RUNNER_TEMP/google-play.json" > /dev/null
+
+      - name: 🚀 Upload to Google Play
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJson: ${{ runner.temp }}/google-play.json
+          packageName: ${{ steps.package.outputs.value }}
+          releaseFiles: apps/mobile/build.aab
+          track: production
+          status: completed
 
       - name: 🧹 Cleanup
         if: always()
         run: |
+          rm -f apps/mobile/build.aab
           rm -f apps/mobile/.env
-          rm -f apps/mobile/google-services.json
-
-  save-fingerprint:
-    name: 💾 Save Fingerprint
-    needs: build-android
-    # Skipped when Mobile Router calls this workflow: it already saves both
-    # platforms' fingerprints itself in a single job, to avoid two parallel
-    # Save Fingerprint runs racing to push to main. github.event_name can't
-    # be used to detect that here (it's inherited from whatever triggered
-    # the caller, not set to 'workflow_call'), so Mobile Router passes this
-    # input explicitly instead.
-    if: inputs.skip_fingerprint_save != true
-    uses: ./.github/workflows/save-fingerprint.yml
-    with:
-      platform: android
-    secrets: inherit
+          rm -f "$RUNNER_TEMP/google-play.json"

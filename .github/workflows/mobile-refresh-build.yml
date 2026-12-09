@@ -1,0 +1,46 @@
+name: 🔄 Mobile Refresh Build
+
+# OTA updates fix the apps already installed; new installs should start on the current version
+# instead of downloading it. Once a release has been OTA-only on a platform for a while, rebuild the
+# current version for the stores there, through Mobile Router with force_native.
+
+on:
+  schedule:
+    # Monday morning, so the store review happens during the week.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      min_days:
+        description: 'Refresh a platform once a release has been OTA-only there for this many days'
+        type: number
+        default: 14
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  refresh:
+    name: 🔄 Refresh Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 🧭 Plan the refresh
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_DAYS: ${{ inputs.min_days }}
+        run: .github/scripts/mobile-refresh-plan.sh "${MIN_DAYS:-14}"
+
+      - name: 🚀 Start Mobile Router
+        if: steps.plan.outputs.platforms != 'none'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          PLATFORMS: ${{ steps.plan.outputs.platforms }}
+        run: |
+          gh workflow run mobile-router.yml --repo "$GITHUB_REPOSITORY" --ref "mobile@v$VERSION" -f force_native="$PLATFORMS"
+          echo "### Refresh build of $VERSION started for $PLATFORMS" >> "$GITHUB_STEP_SUMMARY"

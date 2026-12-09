@@ -1,0 +1,39 @@
+name: 🔧 Workflows Check
+
+# Lints every workflow and CI script, and tests the scripts. Cheap enough to run on every pull
+# request, so it can be required.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 🔧 Workflows Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 🔎 actionlint
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+
+      - name: 🐚 shellcheck
+        run: shellcheck .github/scripts/*.sh .github/scripts/test-helpers/*
+
+      - name: 🧪 Test mobile-ledger.sh
+        run: .github/scripts/mobile-ledger.test.sh
+
+      - name: 🧪 Test mobile-release-plan.sh
+        run: .github/scripts/mobile-release-plan.test.sh
+
+      - name: 🧪 Test mobile-refresh-plan.sh
+        run: .github/scripts/mobile-refresh-plan.test.sh

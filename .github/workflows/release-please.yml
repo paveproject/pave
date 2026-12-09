@@ -1,9 +1,13 @@
 name: 🚀 Release Please
 
+# main cuts the next releases. A release/mobile-<major>.<minor>.x branch, created from an older
+# release's tag, cuts patches for that release only -- Mobile Router ships them as OTA updates.
+
 on:
   push:
     branches:
       - main
+      - 'release/mobile-*'
 
 permissions:
   contents: write
@@ -11,12 +15,23 @@ permissions:
 
 jobs:
   release-please:
-    if: "!startsWith(github.event.head_commit.message, 'chore(mobile): update build fingerprint')"
     runs-on: ubuntu-latest
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          target-branch: ${{ github.ref_name }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      - name: 🏷️ Keep the newest version as the latest release
+        # GitHub marks the most recently published release as latest, so a patch to an older
+        # version would take that place from the current one.
+        if: github.ref_name != 'main' && steps.release.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: |
+          NEWEST=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | grep '^mobile@v' | sort -V -t@ -k2 | tail -1)
+          echo "Newest release: $NEWEST"
+          gh release edit "$NEWEST" --repo "$GITHUB_REPOSITORY" --latest

@@ -1,20 +1,28 @@
 name: Build and Submit iOS
 
+# Only through Mobile Router, which queues releases and records the binary.
 on:
-  workflow_dispatch:
   workflow_call:
-    inputs:
-      skip_fingerprint_save:
-        description: 'Set by Mobile Router, which already saves fingerprints itself after all builds finish'
-        type: boolean
-        required: false
-        default: false
+    outputs:
+      runtime_version:
+        description: 'Runtime version the submitted binary embeds'
+        value: ${{ jobs.build-ios.outputs.runtime_version }}
 
 jobs:
   build-ios:
     name: 🍏 Build & Submit iOS
-    runs-on: macos-26
+    runs-on: xcode-27
+    outputs:
+      runtime_version: ${{ steps.runtime.outputs.value }}
     steps:
+      - name: 🔁 Refuse a re-run
+        run: |
+          # Its plan can be stale: a newer release may have shipped since.
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then
+            echo "::error::Don't re-run a release: run Mobile Router again on $GITHUB_REF_NAME, so it plans again."
+            exit 1
+          fi
+
       - name: ⬇️ Checkout Code
         uses: actions/checkout@v7
 
@@ -77,6 +85,25 @@ jobs:
         timeout-minutes: 60
         run: bunx nx build mobile --platform ios --profile production --local --non-interactive --output build.ipa
 
+      - name: 🔎 Read the binary's runtime version
+        id: runtime
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          # The runtime the binary embeds, which OTA updates must match to reach it.
+          ENTRIES=$(unzip -Z1 build.ipa | grep -E '^Payload/[^/]+\.app/(.+/)?EXUpdates\.bundle/fingerprint$' || true)
+          if [ "$(grep -c . <<< "$ENTRIES")" != "1" ]; then
+            echo "::error::Expected one embedded fingerprint in build.ipa, found: ${ENTRIES:-none}"
+            exit 1
+          fi
+          RUNTIME=$(unzip -p build.ipa "$ENTRIES" | tr -d '[:space:]')
+          if ! [[ $RUNTIME =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid embedded runtime version '$RUNTIME' in build.ipa."
+            exit 1
+          fi
+          echo "Binary runtime version: $RUNTIME"
+          echo "value=$RUNTIME" >> "$GITHUB_OUTPUT"
+
       - name: 💾 Upload Artifact
         uses: actions/upload-artifact@v7
         with:
@@ -84,27 +111,27 @@ jobs:
           path: apps/mobile/build.ipa
           retention-days: 7
 
-      - name: 🚀 EAS Submit (via Nx)
-        run: bunx nx submit mobile --platform ios --path build.ipa --profile production --non-interactive --no-wait
+      # Straight to App Store Connect: EAS Submit can sit in its queue for hours.
+      - name: 🚀 Upload to App Store Connect
+        working-directory: apps/mobile
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.INFISICAL_APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.INFISICAL_APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.INFISICAL_APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY" ]; then
+            echo "::error::The App Store Connect API key secrets aren't set."
+            exit 1
+          fi
+          # Infisical may hold the key with literal \n separators.
+          printf '%s\n' "${ASC_PRIVATE_KEY//\\n/$'\n'}" > "$RUNNER_TEMP/AuthKey.p8"
+          xcrun altool --upload-package build.ipa \
+            --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" --p8-file-path "$RUNNER_TEMP/AuthKey.p8"
 
       - name: 🧹 Cleanup
         if: always()
         run: |
           rm -f apps/mobile/build.ipa
           rm -f apps/mobile/.env
-          rm -f apps/mobile/GoogleService-Info.plist
-
-  save-fingerprint:
-    name: 💾 Save Fingerprint
-    needs: build-ios
-    # Skipped when Mobile Router calls this workflow: it already saves both
-    # platforms' fingerprints itself in a single job, to avoid two parallel
-    # Save Fingerprint runs racing to push to main. github.event_name can't
-    # be used to detect that here (it's inherited from whatever triggered
-    # the caller, not set to 'workflow_call'), so Mobile Router passes this
-    # input explicitly instead.
-    if: inputs.skip_fingerprint_save != true
-    uses: ./.github/workflows/save-fingerprint.yml
-    with:
-      platform: ios
-    secrets: inherit
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
