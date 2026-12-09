@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Fake gh for the .github/scripts tests: each directory of $RELEASES_DIR is a release named after
+# its tag, each file in it an asset. A `.draft` file makes it a draft, a `.starter` suffix an
+# upload cut short. GH_FAIL fails every call, GH_UPLOAD_FAIL every upload.
+set -euo pipefail
+
+[ -z "${GH_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+
+releases() {
+  local dir
+  for dir in "$RELEASES_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    find "$dir" -type f ! -name '.*' -exec basename {} \; | sort |
+      jq -R 'if endswith(".starter") then {name: .[:-8], state: "starter"} else {name: ., state: "uploaded"} end' |
+      jq -s --arg tag "$(basename "$dir")" --argjson draft "$([ -e "$dir/.draft" ] && echo true || echo false)" \
+        '{tag_name: $tag, draft: $draft, assets: .}'
+  done | jq -s .
+}
+jq_filter() { while [ $# -gt 0 ]; do if [ "$1" == "--jq" ]; then echo "$2"; return; fi; shift; done; echo .; }
+
+case "$1 $2" in
+  "api --paginate")
+    releases | jq -r "$(jq_filter "$@")"
+    ;;
+  "release view")
+    [ -d "$RELEASES_DIR/$3" ] || { echo "release not found" >&2; exit 1; }
+    releases | jq --arg tag "$3" '.[] | select(.tag_name == $tag)' | jq -r "$(jq_filter "$@")"
+    ;;
+  "release upload")
+    [ -z "${GH_UPLOAD_FAIL:-}" ] || { echo "gh: upload failed" >&2; exit 1; }
+    [ -d "$RELEASES_DIR/$3" ] || { echo "release not found" >&2; exit 1; }
+    rm -f "$RELEASES_DIR/$3/$(basename "$4").starter"
+    cp "$4" "$RELEASES_DIR/$3/"
+    ;;
+  *)
+    echo "fake gh: unexpected call: $*" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,81 @@
+name: 🩹 Start Mobile Maintenance Branch
+
+# Opens release/mobile-<major>.<minor>.x from a released version, to patch the binaries already
+# in the stores. Merge `fix(mobile): ...` pull requests into it: Release Please cuts the patch
+# release, and Mobile Router ships it as an OTA update to that version's binaries only.
+#
+# A tag runs the workflows as they are at the tagged commit, so the branch gets main's
+# .github/ on top of the release: without it, its releases would run the old Mobile Router.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Released version to patch, e.g. 0.3.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  start:
+    name: 🩹 Create release/mobile-*.x
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+
+      - name: 🌿 Branch from the release tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          TAG="mobile@v$VERSION"
+          if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            echo "::error::No tag $TAG."
+            exit 1
+          fi
+
+          LINE=$(echo "$VERSION" | cut -d. -f1-2)
+          LATEST=$(git tag -l "mobile@v$LINE.*" | sed 's/^mobile@v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [ "$VERSION" != "$LATEST" ]; then
+            echo "::error::$LATEST already followed $VERSION: no version is left between them to patch $VERSION's binaries. Patch $LATEST instead, or mark the fixed version as breaking in the version policy to move $VERSION's binaries to the stores' version."
+            exit 1
+          fi
+
+          MAIN_LINE=$(git show origin/main:.release-please-manifest.json | jq -r '."apps/mobile"' | cut -d. -f1-2)
+          if ! [[ $MAIN_LINE =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Can't read the mobile version from main's .release-please-manifest.json."
+            exit 1
+          fi
+          if [ "$(printf '%s\n%s\n' "$LINE" "$MAIN_LINE" | sort -V | tail -1)" == "$LINE" ]; then
+            echo "::error::main is still on $MAIN_LINE: fix $VERSION from main, whose next release patches it."
+            exit 1
+          fi
+
+          BRANCH="release/mobile-$LINE.x"
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "::error::$BRANCH already exists: merge the fix into it."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git checkout -b "$BRANCH" "$TAG"
+          git rm -rq .github
+          git checkout origin/main -- .github
+          # Only patches belong on the branch, even when a fix lands as `feat:`.
+          jq -e '.packages."apps/mobile"' release-please-config.json > /dev/null
+          jq '.packages."apps/mobile".versioning = "always-bump-patch"' release-please-config.json > release-please-config.json.new
+          mv release-please-config.json.new release-please-config.json
+          git add release-please-config.json
+          if ! git diff --cached --quiet; then
+            git commit -m "ci(repo): run main's workflows and cut only patches on $BRANCH"
+          fi
+          git push origin "$BRANCH"
+
+          echo "### Created \`$BRANCH\` from \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Open \`fix(mobile): ...\` pull requests against it." >> "$GITHUB_STEP_SUMMARY"

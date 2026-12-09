@@ -1,0 +1,131 @@
+name: 📱 Mobile Release Check
+
+# Runs Mobile Router's plan on a pull request, so a release that would fail at tag time can't be
+# merged: any pull request into release/mobile-* (it must stay shippable as an OTA), and Release
+# Please's mobile pull request into main (where it only reports what will ship). Other pull requests
+# pass without checking, so the check can be required. The plan runs again at tag time, since EAS
+# can get a newer update in between.
+
+on:
+  pull_request:
+    branches: [main, 'release/mobile-*']
+    # edited: a pull request retargeted from main to release/mobile-* must be checked again. Never
+    # skip the job on other edits: a skipped run would count as a pass for the required check.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 📱 Mobile Release Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🎯 Scope
+        id: scope
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if [[ $HEAD == release-please--* ]]; then RELEASE=true; else RELEASE=false; fi
+          if [[ $BASE == release/mobile-* ]] || [ "$RELEASE" == "true" ]; then RUN=true; else RUN=false; fi
+          if [ "$RUN" == "true" ] && [ "$SAME_REPO" != "true" ]; then
+            echo "::warning::Pull request from a fork: no secrets to plan the release with, Mobile Router checks it at tag time."
+            RUN=false
+          fi
+          echo "Base: $BASE, Release Please: $RELEASE, check: $RUN"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.scope.outputs.run == 'true'
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.scope.outputs.run == 'true'
+        with:
+          bun-version-file: package.json
+
+      - uses: actions/setup-node@v7
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version: 24
+
+      - name: 🗄️ Cache Bun install
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
+      - if: steps.scope.outputs.run == 'true'
+        run: bun install --frozen-lockfile
+
+      - uses: expo/expo-github-action@v9
+        if: steps.scope.outputs.run == 'true'
+        with:
+          eas-version: latest
+          token: ${{ secrets.INFISICAL_EXPO_TOKEN }}
+
+      - name: 📝 Prepare Environment Files
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          cat <<EOF > apps/mobile/.env
+          APP_VARIANT=production
+          EXPO_PUBLIC_API_URL="${{ secrets.INFISICAL_API_URL }}"
+          EXPO_PUBLIC_WEB_APP="${{ secrets.INFISICAL_WEB_APP_URL }}"
+          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID="${{ secrets.INFISICAL_AUTH_GOOGLE_WEB_CLIENT_ID }}"
+          EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID="${{ secrets.INFISICAL_AUTH_GOOGLE_IOS_CLIENT_ID }}"
+          EXPO_PUBLIC_MAPTILER_API_KEY="${{ secrets.INFISICAL_MAPTILER_API_KEY }}"
+          EXPO_PUBLIC_SENTRY_DSN="${{ secrets.INFISICAL_SENTRY_DSN }}"
+          SENTRY_AUTH_TOKEN="${{ secrets.INFISICAL_SENTRY_AUTH_TOKEN }}"
+          SENTRY_ORG="${{ secrets.INFISICAL_SENTRY_ORG }}"
+          SENTRY_PROJECT="${{ secrets.INFISICAL_SENTRY_PROJECT }}"
+          # Not a secret, not from Infisical - flip here directly if a
+          # different build target (e.g. a future web app) needs it.
+          SENTRY_DISABLE_AUTO_UPLOAD=false
+          EOF
+
+      - name: 🔍 Calculate fingerprints
+        id: current
+        if: steps.scope.outputs.run == 'true'
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          IOS=$(bunx @expo/fingerprint fingerprint:generate --platform ios | jq -er '.hash')
+          ANDROID=$(bunx @expo/fingerprint fingerprint:generate --platform android | jq -er '.hash')
+          echo "ios=$IOS" >> "$GITHUB_OUTPUT"
+          echo "android=$ANDROID" >> "$GITHUB_OUTPUT"
+
+      - name: 🧭 Plan the release
+        if: steps.scope.outputs.run == 'true'
+        working-directory: apps/mobile
+        env:
+          BASE: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.scope.outputs.release }}
+          IOS_HASH: ${{ steps.current.outputs.ios }}
+          ANDROID_HASH: ${{ steps.current.outputs.android }}
+        run: |
+          # Release Please's pull request carries the version it releases; any other pull request
+          # into a maintenance branch ships in its next patch at the earliest.
+          VERSION=$(jq -r '."apps/mobile"' ../../.release-please-manifest.json)
+          if [ "$RELEASE" != "true" ]; then
+            VERSION=$(echo "$VERSION" | awk -F. '{ print $1 "." $2 "." $3 + 1 }')
+          fi
+          set -a
+          source .env
+          set +a
+          ../../.github/scripts/mobile-release-plan.sh "$VERSION" none "$BASE"
+
+      - name: 🧹 Cleanup
+        if: always()
+        run: |
+          rm -f apps/mobile/.env

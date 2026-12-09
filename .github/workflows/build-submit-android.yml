@@ -1,20 +1,54 @@
 name: Build and Submit Android
 
+# Only through Mobile Router, which queues releases and records the binary.
 on:
-  workflow_dispatch:
   workflow_call:
-    inputs:
-      skip_fingerprint_save:
-        description: 'Set by Mobile Router, which already saves fingerprints itself after all builds finish'
-        type: boolean
-        required: false
-        default: false
+    outputs:
+      runtime_version:
+        description: 'Runtime version the submitted binary embeds'
+        value: ${{ jobs.build-android.outputs.runtime_version }}
 
 jobs:
   build-android:
     name: 🤖 Build & Submit Android
-    runs-on: infra-android-heavy
+    runs-on: ubuntu-latest
+    outputs:
+      runtime_version: ${{ steps.runtime.outputs.value }}
     steps:
+      - name: 🔁 Refuse a re-run
+        run: |
+          # Its plan can be stale: a newer release may have shipped since.
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then
+            echo "::error::Don't re-run a release: run Mobile Router again on $GITHUB_REF_NAME, so it plans again."
+            exit 1
+          fi
+
+      # A GitHub-hosted runner has 16 GB of RAM and little free disk: make room, and size Gradle's
+      # and Kotlin's daemons for it (the user's gradle.properties wins over the generated project's).
+      - name: 🧹 Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+
+      # The build peaked at 11 of 15 GB of RAM and 2.3 of 3 GB of swap: give it headroom.
+      - name: 💽 Add swap
+        run: |
+          sudo fallocate -l 8G /swapfile.extra
+          sudo chmod 600 /swapfile.extra
+          sudo mkswap /swapfile.extra
+          sudo swapon /swapfile.extra
+          free -h
+
+      - name: 🐘 Size Gradle for the runner
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+HeapDumpOnOutOfMemoryError
+          kotlin.daemon.jvmargs=-Xmx2g
+          org.gradle.workers.max=3
+          org.gradle.parallel=true
+          org.gradle.caching=true
+          EOF
+          echo "NODE_OPTIONS=--max-old-space-size=4096" >> "$GITHUB_ENV"
+
       - name: ⬇️ Checkout Code
         uses: actions/checkout@v7
 
@@ -75,6 +109,25 @@ jobs:
         timeout-minutes: 120
         run: bunx nx build mobile --platform android --profile production --local --non-interactive --output build.aab
 
+      - name: 🔎 Read the binary's runtime version
+        id: runtime
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          # The runtime the binary embeds, which OTA updates must match to reach it.
+          ENTRIES=$(unzip -Z1 build.aab | grep -E '^base/assets/fingerprint$' || true)
+          if [ "$(grep -c . <<< "$ENTRIES")" != "1" ]; then
+            echo "::error::Expected one embedded fingerprint in build.aab, found: ${ENTRIES:-none}"
+            exit 1
+          fi
+          RUNTIME=$(unzip -p build.aab "$ENTRIES" | tr -d '[:space:]')
+          if ! [[ $RUNTIME =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid embedded runtime version '$RUNTIME' in build.aab."
+            exit 1
+          fi
+          echo "Binary runtime version: $RUNTIME"
+          echo "value=$RUNTIME" >> "$GITHUB_OUTPUT"
+
       - name: 💾 Upload Artifact
         uses: actions/upload-artifact@v7
         with:
@@ -82,27 +135,39 @@ jobs:
           path: apps/mobile/build.aab
           retention-days: 7
 
-      - name: 🚀 EAS Submit (via Nx)
-        run: bunx nx submit mobile --platform android --path build.aab --profile production --non-interactive --no-wait
+      # Straight to Google Play: EAS Submit can sit in its queue for hours.
+      - name: 📦 Read the package name
+        id: package
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          PACKAGE=$(bunx expo config --json --type public | jq -er '.android.package')
+          echo "value=$PACKAGE" >> "$GITHUB_OUTPUT"
+
+      - name: 🔑 Write the Google Play key
+        shell: bash
+        env:
+          KEY_B64: ${{ secrets.INFISICAL_GOOGLE_PLAY_PUBLISHER_B64 }}
+        run: |
+          if [ -z "$KEY_B64" ]; then
+            echo "::error::The Google Play publisher key secret isn't set."
+            exit 1
+          fi
+          base64 -d <<< "$KEY_B64" > "$RUNNER_TEMP/google-play.json"
+          jq -e '.client_email' "$RUNNER_TEMP/google-play.json" > /dev/null
+
+      - name: 🚀 Upload to Google Play
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJson: ${{ runner.temp }}/google-play.json
+          packageName: ${{ steps.package.outputs.value }}
+          releaseFiles: apps/mobile/build.aab
+          track: production
+          status: completed
 
       - name: 🧹 Cleanup
         if: always()
         run: |
           rm -f apps/mobile/build.aab
           rm -f apps/mobile/.env
-          rm -f apps/mobile/google-services.json
-
-  save-fingerprint:
-    name: 💾 Save Fingerprint
-    needs: build-android
-    # Skipped when Mobile Router calls this workflow: it already saves both
-    # platforms' fingerprints itself in a single job, to avoid two parallel
-    # Save Fingerprint runs racing to push to main. github.event_name can't
-    # be used to detect that here (it's inherited from whatever triggered
-    # the caller, not set to 'workflow_call'), so Mobile Router passes this
-    # input explicitly instead.
-    if: inputs.skip_fingerprint_save != true
-    uses: ./.github/workflows/save-fingerprint.yml
-    with:
-      platform: android
-    secrets: inherit
+          rm -f "$RUNNER_TEMP/google-play.json"

@@ -4,9 +4,16 @@ on:
   workflow_call:
     inputs:
       platform:
-        description: 'Platform whose fingerprint to (re)compute and commit'
+        description: 'Platform whose shipped binary to record'
         required: true
         type: string
+      runtime_version:
+        description: 'Runtime version the binary embeds, read from the build itself'
+        required: true
+        type: string
+
+# The binary goes on its version's GitHub release (see .github/scripts/mobile-ledger.sh): Mobile
+# Router sends an OTA update only to a runtime recorded there.
 
 jobs:
   save-fingerprint:
@@ -16,8 +23,6 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          token: ${{ secrets.MOBILE_FINGERPRINT_PAT }}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -27,7 +32,8 @@ jobs:
         with:
           node-version: 24
 
-      - uses: actions/cache@v6
+      - name: 🗄️ Cache Bun install
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -53,50 +59,47 @@ jobs:
           SENTRY_DISABLE_AUTO_UPLOAD=false
           EOF
 
-      - name: 🔍 Calculate fingerprint
+      - name: 🔍 Check the binary's runtime against CI's fingerprint
         id: current
         working-directory: apps/mobile
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          RUNTIME: ${{ inputs.runtime_version }}
         run: |
-          HASH=$(bunx @expo/fingerprint fingerprint:generate --platform ${{ inputs.platform }} | jq -r '.hash')
-          echo "Computed ${{ inputs.platform }} fingerprint: $HASH"
-          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+          if ! [[ $RUNTIME =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid $PLATFORM runtime version '$RUNTIME' from the build."
+            exit 1
+          fi
+          VERSION=$(jq -r '.version' package.json)
+          if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid app version '$VERSION' in apps/mobile/package.json."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: 💾 Commit and Push Fingerprint
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # The binary is already submitted: a failed comparison must not keep it out of the list.
+          if ! HASH=$(bunx @expo/fingerprint fingerprint:generate --platform "$PLATFORM" | jq -er '.hash'); then
+            echo "::warning::Couldn't compute CI's $PLATFORM fingerprint to compare with the binary's runtime $RUNTIME."
+            exit 0
+          fi
+          echo "$PLATFORM $VERSION: binary runtime $RUNTIME, CI fingerprint $HASH"
 
-          FILE="apps/mobile/.eas-fingerprint-${{ inputs.platform }}"
+          if [ "$HASH" != "$RUNTIME" ]; then
+            MESSAGE="The $PLATFORM $VERSION binary embeds runtime $RUNTIME, but CI computes fingerprint $HASH for the same commit: OTA updates published from CI can't reach it, so its JS-only releases will need a native build. Compare both fingerprints' sources to find what differs."
+            echo "::warning::$MESSAGE"
+            echo "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-          # This job's checkout can be behind main by the time it runs (native
-          # builds take a while), and it may race another Save Fingerprint run
-          # for the other platform. Re-sync onto main's tip and retry the push
-          # a few times instead of failing outright on a non-fast-forward.
-          for attempt in 1 2 3 4 5; do
-            git fetch origin main
-            git checkout -B main origin/main
-
-            echo "${{ steps.current.outputs.hash }}" > "$FILE"
-            git add "$FILE"
-
-            if git diff --staged --quiet; then
-              echo "No changes to commit"
-              break
-            fi
-
-            git commit -m "chore(mobile): update build fingerprint"
-
-            if git push origin main; then
-              break
-            fi
-
-            echo "Push rejected (attempt $attempt/5), retrying..."
-            sleep $(( (RANDOM % 5) + 1 ))
-          done
+      - name: 💾 Record the binary on its release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ inputs.platform }}
+          RUNTIME: ${{ inputs.runtime_version }}
+          VERSION: ${{ steps.current.outputs.version }}
+        run: .github/scripts/mobile-ledger.sh record "$PLATFORM" "$RUNTIME" "$VERSION"
 
       - name: 🧹 Cleanup
         if: always()
         run: |
           rm -f apps/mobile/.env
-          rm -f apps/mobile/google-services.json
-          rm -f apps/mobile/GoogleService-Info.plist

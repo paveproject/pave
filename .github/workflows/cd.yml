@@ -15,7 +15,7 @@ on:
 jobs:
   build-and-push:
     name: 🐳 Build & Push Images
-    if: "!startsWith(github.event.head_commit.message, 'chore(main): release') && !startsWith(github.event.head_commit.message, 'chore(mobile): update build fingerprint')"
+    if: "!startsWith(github.event.head_commit.message, 'chore(main): release')"
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -65,7 +65,7 @@ jobs:
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           VERSION="b${{ github.run_number }}-${SHORT_SHA}"
 
-          echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
+          echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "🚀 Build Version: ${VERSION}"
 
       - name: Build Docker Images (Nx Affected)
@@ -86,11 +86,11 @@ jobs:
           fi
           echo "Affected projects (JSON): $AFFECTED"
 
-          PROJECTS=$(echo $AFFECTED | jq -r '.[]')
+          PROJECTS=$(echo "$AFFECTED" | jq -r '.[]')
 
           if [ -z "$PROJECTS" ]; then
             echo "No docker projects affected."
-            echo "PROJECTS=[]" >> $GITHUB_OUTPUT
+            echo "PROJECTS=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -123,7 +123,7 @@ jobs:
 
           FAIL=0
           for PID in $PIDS; do
-            wait $PID || FAIL=1
+            wait "$PID" || FAIL=1
           done
 
           if [ "$FAIL" -eq 1 ]; then
@@ -131,7 +131,7 @@ jobs:
             exit 1
           fi
 
-          echo "PROJECTS=$AFFECTED" >> $GITHUB_OUTPUT
+          echo "PROJECTS=$AFFECTED" >> "$GITHUB_OUTPUT"
 
   update-infra:
     name: 🏗️ Update Infra Manifests
