@@ -37,7 +37,7 @@ import { NativeButton } from '../../../../components/ui/NativeButton';
 import { Button } from '../../../../components/ui/Button';
 import { View } from '../../../../components/ui/view';
 import { Text } from '../../../../components/ui/text';
-import { isAndroid, isIpad } from '../../../../platform/detection';
+import { isAndroid, isIOS, isIpad } from '../../../../platform/detection';
 import { Icons } from '../../../../constants/IconsOld';
 import { logger } from '../../../../logger';
 import tw from '../../../../lib/tw';
@@ -162,6 +162,8 @@ const RecoveryPhraseEntryScreen = () => {
     <>
       <Stack.Screen options={isAndroid ? { headerShown: false } : modalHeaderOptions} />
       <ScrollView
+        automaticallyAdjustKeyboardInsets={isIOS}
+        keyboardShouldPersistTaps="handled"
         bounces={false}
         style={{ backgroundColor: colors.background }}
         contentContainerStyle={{ paddingBottom: bottomInset + theme.spaces.vertical }}

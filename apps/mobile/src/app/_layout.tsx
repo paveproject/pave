@@ -15,6 +15,7 @@ import StatusBar from '../components/StatusBar';
 import { useIsomorphicLayoutEffect } from '../hooks/useIsomorphicLayoutEffect';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { Stack } from 'expo-router';
+import { sheetSafeAreaLayout } from '../lib/navigation/sheet-safe-area-layout';
 import { enableFreeze, enableScreens } from 'react-native-screens';
 import { useQuery } from '@tanstack/react-query';
 import { mePendingActionsOptions } from '@libs/query-client';
@@ -66,6 +67,7 @@ const RootLayoutNav = () => {
     <Stack
       initialRouteName={hasOnboarded ? '(tabs)' : 'onboarding'}
       screenOptions={defaultScreenOptions}
+      screenLayout={sheetSafeAreaLayout}
     >
       <Stack.Protected guard={!hasOnboarded}>
         <Stack.Screen
@@ -118,7 +120,7 @@ const RootLayoutNav = () => {
             name="auth"
             options={{
               title: t('messages.sign_in'),
-              headerTransparent: true,
+              headerTransparent: false,
               presentation: 'formSheet',
               gestureEnabled: false,
               sheetGrabberVisible: false,

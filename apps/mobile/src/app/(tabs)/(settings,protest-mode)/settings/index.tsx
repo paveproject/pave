@@ -1,7 +1,9 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { Alert, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Application from 'expo-application';
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import { Host, Icon, Row, FieldGroup, RNHostView, Spacer, Text as NativeText } from '@expo/ui';
 import {
   background,
@@ -13,7 +15,7 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { fillMaxWidth } from '@expo/ui/jetpack-compose/modifiers';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { useTheme } from '../../../../providers/ThemeProvider';
 import { useAuth } from '../../../../providers/AuthProvider';
 import { useSync } from '../../../../providers/sync';
@@ -27,16 +29,39 @@ import app from '../../../../constants/app';
 const DEBUG_TAP_WINDOW_MS = 600;
 const DEBUG_TAP_COUNT = 3;
 
+// An OTA update replaces the JS, not the binary: the version it was released as comes with
+// its config, while nativeApplicationVersion stays the store build's.
+const nativeVersion = Application.nativeApplicationVersion;
+const appVersion = Constants.expoConfig?.version ?? nativeVersion;
+const runningUpdate =
+  Updates.isEnabled && !Updates.isEmbeddedLaunch && Updates.updateId
+    ? { id: Updates.updateId.slice(0, 7), createdAt: Updates.createdAt }
+    : null;
+
 const SettingsScreen = () => {
   const router = useRouter();
   const t = useTranslations();
+  const format = useFormatter();
   const { user, logout } = useAuth();
   const { colors, theme, mode, isLiquidGlassAvailable } = useTheme();
   const { totalPendingCount: pendingSyncCount } = useSync();
   const debug = useUIStore((state) => state.debug);
   const toggleDebug = useUIStore((state) => state.toggleDebug);
 
-  const appVersion = useMemo(() => Application.nativeApplicationVersion, []);
+  const versionLabel = [
+    `${app.name} • v${appVersion || 'N/A'}`,
+    runningUpdate &&
+      [
+        nativeVersion,
+        `OTA ${runningUpdate.id}`,
+        runningUpdate.createdAt &&
+          format.dateTime(runningUpdate.createdAt, { dateStyle: 'medium' }),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const versionTapCountRef = useRef(0);
   const versionTapTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -380,7 +405,7 @@ const SettingsScreen = () => {
                   Platform.OS === 'ios' ? [frame({ maxWidth: Infinity })] : [fillMaxWidth()]
                 }
               >
-                {`${app.name} • v${appVersion || 'N/A'}`}
+                {versionLabel}
               </NativeText>
             </FieldGroup.SectionFooter>
           </FieldGroup.Section>

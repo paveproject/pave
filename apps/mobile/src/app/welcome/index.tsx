@@ -44,7 +44,7 @@ import { logger } from '../../logger';
 import { Icons as LegacyIcons } from '../../constants/IconsOld';
 import { useModalHeaderOptions } from '../../hooks/useModalHeaderOptions';
 import { usernameSchema, useUsernameAvailabilityCheck } from '../../hooks/useUsernameValidation';
-import { isAndroid, isIpad } from '../../platform/detection';
+import { isAndroid, isIOS, isIpad } from '../../platform/detection';
 
 type Step = 'username' | 'recovery-phrase';
 
@@ -245,6 +245,8 @@ const WelcomeScreen = () => {
     <>
       <Stack.Screen options={headerOptions} />
       <ScrollView
+        automaticallyAdjustKeyboardInsets={isIOS}
+        keyboardShouldPersistTaps="handled"
         bounces={false}
         style={{ backgroundColor: colors.background }}
         contentContainerStyle={{ paddingBottom: bottomInset + theme.spaces.vertical }}
@@ -302,6 +304,10 @@ const WelcomeScreen = () => {
                 control={form.control}
                 render={({ field: { onChange, onBlur, value } }) => (
                   <Input
+                    returnKeyType="go"
+                    onSubmitEditing={() => {
+                      if (canContinueUsername) void handleContinueUsername();
+                    }}
                     nativeID="username"
                     placeholder={t('messages.username')}
                     autoCapitalize="none"

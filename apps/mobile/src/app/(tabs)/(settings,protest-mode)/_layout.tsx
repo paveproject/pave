@@ -1,12 +1,15 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
+import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslations } from 'use-intl';
 import { useTheme } from '../../../providers/ThemeProvider';
 import { useAuth } from '../../../providers/AuthProvider';
 import { useUIStore } from '../../../stores/useUIStore';
 import { Button } from '../../../components/ui/Button';
 import { Icons } from '../../../constants/IconsOld';
+import { sheetSafeAreaLayout } from '../../../lib/navigation/sheet-safe-area-layout';
+import { isAndroid } from '../../../platform/detection';
 
 /**
  * Expo Router builds one stack per segment of this folder's name, each with
@@ -30,6 +33,8 @@ const TabStackLayout = () => {
   const { defaultScreenOptions, isLiquidGlassAvailable, theme } = useTheme();
   const { user } = useAuth();
   const debug = useUIStore((state) => state.debug);
+  const insets = useSafeAreaInsets();
+  const tabScreenInsets = useMemo(() => ({ ...insets, bottom: 0 }), [insets]);
 
   const goToSessions = useCallback(() => {
     router.push('/protest-mode/sessions');
@@ -39,8 +44,8 @@ const TabStackLayout = () => {
     router.push('/settings/protest-mode');
   }, [router]);
 
-  return (
-    <Stack screenOptions={defaultScreenOptions}>
+  const stack = (
+    <Stack screenOptions={defaultScreenOptions} screenLayout={sheetSafeAreaLayout}>
       <Stack.Screen
         name="protest-mode/index"
         options={{
@@ -178,6 +183,13 @@ const TabStackLayout = () => {
         <Stack.Screen name="settings/debug/mesh" options={{ title: 'Mesh relay' }} />
       </Stack.Protected>
     </Stack>
+  );
+  // On Android, native tabs already pad each tab's content for the tab bar and the system
+  // navigation bar (expo-router wraps it in a bottom SafeAreaView): adding the window's bottom
+  // inset again leaves a gap above the tab bar.
+  if (!isAndroid) return stack;
+  return (
+    <SafeAreaInsetsContext.Provider value={tabScreenInsets}>{stack}</SafeAreaInsetsContext.Provider>
   );
 };
 

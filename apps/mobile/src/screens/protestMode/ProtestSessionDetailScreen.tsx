@@ -1,4 +1,5 @@
-import { Platform, Pressable, useWindowDimensions } from 'react-native';
+import { Platform, Pressable } from 'react-native';
+import { useSafeAreaFrame } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Host, Icon, Row, RNHostView, Spacer, FieldGroup, Text as NativeText } from '@expo/ui';
 import {
@@ -45,7 +46,7 @@ const ProtestSessionDetailScreen = ({
   const format = useFormatter();
   const router = useRouter();
   const { colors, theme, mode } = useTheme();
-  const { height } = useWindowDimensions();
+  const { height } = useSafeAreaFrame();
   const { points, audio, video, startedAt, endedAt, syncedCount, isReadingRemote } =
     useSessionTrace(id, source);
 
