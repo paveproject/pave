@@ -14,9 +14,9 @@ import { useTheme } from '../providers/ThemeProvider';
  *
  * Only reacts to `update_required` (the version comparison itself happens
  * server-side, see `apps/api/src/app/system/version_rules.rs`) -
- * `update_available` is a soft nudge Pave has no UI for yet (no toast
- * system, unlike Recomend's `useUpdateAvailableGate`); `isMaintenance` is
- * returned by `/status` too but not acted on anywhere yet either.
+ * `update_available` only shows as the update button at the top of
+ * settings; `isMaintenance` is returned by `/status` too but not acted on
+ * anywhere yet either.
  */
 export const useAppVersionCheck = () => {
   const t = useTranslations();
