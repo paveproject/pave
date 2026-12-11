@@ -68,7 +68,9 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         with:
           eas-version: latest
-          token: ${{ secrets.INFISICAL_EXPO_TOKEN }}
+          # A Viewer robot: this job runs the pull request's code, which must not get a token that
+          # can publish production updates.
+          token: ${{ secrets.INFISICAL_EXPO_CHECK_TOKEN }}
 
       - name: 📝 Prepare Environment Files
         if: steps.scope.outputs.run == 'true'
