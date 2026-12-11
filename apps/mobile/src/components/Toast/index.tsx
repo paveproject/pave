@@ -4,6 +4,7 @@ import { createContext, use, useCallback } from 'react';
 import { ExternalToast, ToastAction } from './types';
 import { Button } from '../ui/Button';
 import * as Haptics from 'expo-haptics';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
 type HapticType = 'none' | 'success' | 'error' | 'warning';
 
@@ -41,19 +42,35 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, []);
 
-  const renderAction = useCallback((action?: React.ReactNode | ToastAction) => {
-    if (!action) return undefined;
+  // sonner-native wraps the whole toast in a gesture-handler Tap, which beats any React Native
+  // Pressable inside it: the action needs a gesture of its own to get the tap first.
+  const renderAction = useCallback(
+    (action: React.ReactNode | ToastAction | undefined, onDone: () => void) => {
+      if (!action) return undefined;
 
-    const isToastAction = (obj: any): obj is ToastAction => {
-      return obj && typeof obj === 'object' && 'label' in obj && 'onClick' in obj;
-    };
+      const isToastAction = (obj: any): obj is ToastAction => {
+        return obj && typeof obj === 'object' && 'label' in obj && 'onClick' in obj;
+      };
 
-    if (isToastAction(action)) {
-      return <Button onPress={action.onClick}>{action.label}</Button>;
-    }
+      if (isToastAction(action)) {
+        const tap = Gesture.Tap()
+          .runOnJS(true)
+          .onEnd((_event, success) => {
+            if (!success) return;
+            action.onClick();
+            onDone();
+          });
+        return (
+          <GestureDetector gesture={tap}>
+            <Button>{action.label}</Button>
+          </GestureDetector>
+        );
+      }
 
-    return action;
-  }, []);
+      return action;
+    },
+    [],
+  );
 
   const withAction = useCallback(
     (fn: (message: string, options: ExternalToast) => string | number, defaultHaptic: HapticType) =>
@@ -65,7 +82,7 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
 
         const id = fn(message, {
           ...restOpts,
-          action: renderAction(restOpts?.action),
+          action: renderAction(restOpts?.action, () => dismiss(id)),
           onPress: () => {
             restOpts?.onPress?.();
             dismiss(id);
