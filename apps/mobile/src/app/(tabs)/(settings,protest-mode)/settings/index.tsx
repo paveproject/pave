@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
@@ -25,6 +26,7 @@ import { Avatar } from '../../../../components/ui/Avatar';
 import { NativeButton } from '../../../../components/ui/NativeButton';
 import { Icons } from '../../../../constants/icons';
 import app from '../../../../constants/app';
+import { MOBILE_APP_STORE_URL, systemStatusQueryOptions } from '../../../../lib/api/app-version';
 
 const DEBUG_TAP_WINDOW_MS = 600;
 const DEBUG_TAP_COUNT = 3;
@@ -47,6 +49,8 @@ const SettingsScreen = () => {
   const { totalPendingCount: pendingSyncCount } = useSync();
   const debug = useUIStore((state) => state.debug);
   const toggleDebug = useUIStore((state) => state.toggleDebug);
+  const { data: status } = useQuery(systemStatusQueryOptions());
+  const storeUrl = status && status.version.status !== 'up_to_date' ? MOBILE_APP_STORE_URL : null;
 
   const versionLabel = [
     `${app.name} • v${appVersion || 'N/A'}`,
@@ -159,6 +163,13 @@ const SettingsScreen = () => {
     listRowBackground(colors.muted),
   ];
 
+  const updateIosModifiers = [
+    buttonStyle(isLiquidGlassAvailable ? 'glassProminent' : 'borderedProminent'),
+    controlSize('extraLarge'),
+    tint(colors.primary),
+    listRowBackground(colors.muted),
+  ];
+
   const signInLabelModifiers =
     Platform.OS === 'ios' ? [frame({ maxWidth: Infinity })] : [fillMaxWidth()];
 
@@ -184,6 +195,29 @@ const SettingsScreen = () => {
               : undefined
           }
         >
+          {storeUrl && (
+            <FieldGroup.Section>
+              <NativeButton
+                onPress={() => Linking.openURL(storeUrl)}
+                style={{ paddingVertical: theme.spaces.sm }}
+                colors={{
+                  containerColor: colors.primary,
+                  contentColor: colors.primaryForeground,
+                }}
+                iosModifiers={updateIosModifiers}
+                androidModifiers={[fillMaxWidth()]}
+                androidContentPadding={{ top: theme.spaces.sm, bottom: theme.spaces.sm }}
+              >
+                <NativeText
+                  textStyle={{ color: colors.primaryForeground, textAlign: 'center' }}
+                  modifiers={signInLabelModifiers}
+                >
+                  {t('messages.update_now')}
+                </NativeText>
+              </NativeButton>
+            </FieldGroup.Section>
+          )}
+
           <FieldGroup.Section>
             {!user ? (
               <NativeButton
